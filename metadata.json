@@ -1,0 +1,6 @@
+{
+  "name": "SMS Bridge",
+  "description": "Minimalist app to transfer SMS messages between phones using Firebase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

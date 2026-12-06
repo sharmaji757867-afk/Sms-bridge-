@@ -1,0 +1,194 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile storing username and email for an authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "username": {
+          "type": "string",
+          "description": "Normalized unique username (3-30 chars)."
+        },
+        "email": {
+          "type": "string",
+          "description": "Account email address."
+        },
+        "adminUid": {
+          "type": "string",
+          "description": "Optional Firebase Auth UID of the Admin who provisioned this device login."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of account creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["userId", "username", "email", "createdAt", "updatedAt"]
+    },
+    "UsernameLookup": {
+      "title": "UsernameLookup",
+      "description": "Exact-key username index mapping a normalized username to its owner UID and login email.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this username."
+        },
+        "username": {
+          "type": "string",
+          "description": "Normalized username matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "description": "Email address associated with the username for Firebase Email/Password sign-in."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when username was claimed."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["uid", "username", "email", "createdAt", "updatedAt"]
+    },
+    "TransferChannel": {
+      "title": "TransferChannel",
+      "description": "An encrypted SMS transfer channel identified by a cryptographic hash of username and password.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the device sending SMS."
+        },
+        "username": {
+          "type": "string",
+          "description": "Normalized channel username (3-30 chars)."
+        },
+        "salt": {
+          "type": "string",
+          "description": "Base64-encoded random 16-byte salt used for AES-256-GCM key derivation."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list of authorized Firebase Auth UIDs (1-10) that may read synced messages."
+        },
+        "transferActive": {
+          "type": "boolean",
+          "description": "Whether the sender device is actively forwarding SMS."
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Number of synced messages in the channel."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of channel creation (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "username",
+        "salt",
+        "memberUids",
+        "transferActive",
+        "messageCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SmsMessageRecord": {
+      "title": "SmsMessageRecord",
+      "description": "An encrypted SMS message synced from the sender phone into the channel.",
+      "type": "object",
+      "properties": {
+        "channelId": {
+          "type": "string",
+          "description": "Parent channel document ID."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the sender device."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized list of authorized Firebase Auth UIDs (1-10)."
+        },
+        "encryptedAddress": {
+          "type": "string",
+          "description": "AES-GCM encrypted sender/recipient phone number or contact label."
+        },
+        "encryptedBody": {
+          "type": "string",
+          "description": "AES-GCM encrypted SMS body text."
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["INBOX", "SENT"],
+          "description": "Message direction on source device."
+        },
+        "smsTimestampMs": {
+          "type": "integer",
+          "description": "Original SMS timestamp in epoch milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when message record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when message record was updated."
+        }
+      },
+      "required": [
+        "channelId",
+        "ownerUid",
+        "memberUids",
+        "encryptedAddress",
+        "encryptedBody",
+        "direction",
+        "smsTimestampMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile storing username and email."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameLookup" },
+      "description": "Unique username lookup index for username-based sign-in."
+    },
+    "/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/TransferChannel" },
+      "description": "Channel metadata and authorized device membership."
+    },
+    "/channels/{channelId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SmsMessageRecord" },
+      "description": "Encrypted SMS messages belonging to a transfer channel."
+    }
+  }
+}
