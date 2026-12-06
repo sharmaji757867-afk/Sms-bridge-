@@ -35,6 +35,14 @@ jobs:
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Verify Firebase config
+        run: |
+          if [ -f app/google-services.json ]; then
+            echo "app/google-services.json found"
+          else
+            echo "::warning::app/google-services.json is missing from the repository"
+          fi
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:

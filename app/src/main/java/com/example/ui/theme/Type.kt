@@ -10,14 +10,10 @@ import com.example.R
 
 val PlusJakartaSansFamily = FontFamily(
   Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-  Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-  Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-  Font(R.font.plus_jakarta_sans, FontWeight.Bold),
 )
 
 val JetBrainsMonoFamily = FontFamily(
   Font(R.font.jetbrains_mono, FontWeight.Normal),
-  Font(R.font.jetbrains_mono, FontWeight.Medium),
 )
 
 val Typography = Typography(
