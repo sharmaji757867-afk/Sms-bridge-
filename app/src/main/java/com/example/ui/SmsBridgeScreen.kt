@@ -33,13 +33,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -47,7 +45,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -70,9 +67,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.data.ChannelSession
-import com.example.data.DecryptedSms
-import com.example.data.TransferChannel
+import com.example.data.AdminConfigStatus
+import com.example.data.DeviceRegistration
+import com.example.data.SyncedSms
 import com.example.data.UiState
 import com.example.sync.SmsSyncService
 import kotlinx.coroutines.launch
@@ -81,7 +78,6 @@ import kotlinx.coroutines.launch
 @Composable
 fun SmsBridgeScreen(
   viewModel: SmsBridgeViewModel,
-  onSignOut: () -> Unit,
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -89,7 +85,7 @@ fun SmsBridgeScreen(
   val snackbarHostState = remember { SnackbarHostState() }
 
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-  val channelState by viewModel.channelState.collectAsStateWithLifecycle()
+  val deviceState by viewModel.deviceState.collectAsStateWithLifecycle()
   val messagesState by viewModel.messagesState.collectAsStateWithLifecycle()
 
   var hasSmsPermission by remember {
@@ -99,7 +95,6 @@ fun SmsBridgeScreen(
     mutableStateOf(false)
   }
 
-  // Automatically re-detect SMS permission when returning from system Settings
   DisposableEffect(lifecycleOwner, context) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
@@ -133,30 +128,30 @@ fun SmsBridgeScreen(
       viewModel.showError(context.getString(R.string.permission_denied_message))
     } else {
       showSettingsFallback = false
-      viewModel.autoStartTransfer(
+      viewModel.ensureDeviceRegistered(
         onSyncActivated = { SmsSyncService.start(context) },
       )
     }
   }
 
-  val session = uiState.session
-  val isLiveSenderActive = session != null &&
-    channelState?.transferActive == true &&
-    hasSmsPermission
-
-  // Auto-start SMS transfer and background sync as soon as SMS permission is granted
-  LaunchedEffect(hasSmsPermission, session?.channelId) {
-    if (hasSmsPermission && session != null) {
-      viewModel.autoStartTransfer(
+  // Trigger automatic Admin discovery & /devices/{deviceId} registration once SMS permission & silent auth are ready
+  LaunchedEffect(hasSmsPermission, uiState.isAuthReady) {
+    if (hasSmsPermission && uiState.isAuthReady) {
+      viewModel.ensureDeviceRegistered(
         onSyncActivated = { SmsSyncService.start(context) },
       )
     }
   }
 
-  // Keep foreground service running whenever transfer is active
-  LaunchedEffect(isLiveSenderActive) {
+  // Mirror remote or local transferActive changes onto the foreground sync service immediately
+  val isLiveSenderActive = hasSmsPermission &&
+    uiState.isAuthReady &&
+    deviceState?.transferActive == true
+  LaunchedEffect(isLiveSenderActive, deviceState?.transferActive) {
     if (isLiveSenderActive) {
       SmsSyncService.start(context)
+    } else if (deviceState != null && deviceState?.transferActive == false) {
+      SmsSyncService.stop(context)
     }
   }
 
@@ -184,19 +179,6 @@ fun SmsBridgeScreen(
             style = MaterialTheme.typography.titleLarge,
           )
         },
-        actions = {
-          IconButton(
-            onClick = onSignOut,
-            modifier = Modifier
-              .minimumInteractiveComponentSize()
-              .testTag("sign_out_button"),
-          ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Rounded.Logout,
-              contentDescription = stringResource(R.string.action_sign_out),
-            )
-          }
-        },
       )
     },
   ) { innerPadding ->
@@ -213,98 +195,119 @@ fun SmsBridgeScreen(
           .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
-        if (session == null) {
-          MissingSessionCard(onSignOut = onSignOut)
-        } else {
-          SenderBridgeContent(
-            session = session,
-            channel = channelState,
-            messagesState = messagesState,
-            hasSmsPermission = hasSmsPermission,
-            showSettingsFallback = showSettingsFallback,
-            isSubmitting = uiState.isSubmitting,
-            errorMessage = uiState.errorMessage,
-            onRequestPermission = {
+        DeviceBridgeContent(
+          uiState = uiState,
+          device = deviceState,
+          messagesState = messagesState,
+          hasSmsPermission = hasSmsPermission,
+          showSettingsFallback = showSettingsFallback,
+          onRequestPermission = {
+            permissionLauncher.launch(requiredPermissions())
+          },
+          onOpenSettings = {
+            openAppSettings(context)
+          },
+          onRetryAdmin = {
+            viewModel.retryConnection(
+              onSyncActivated = { SmsSyncService.start(context) },
+            )
+          },
+          onResumeTransfer = {
+            if (!hasSmsPermission) {
               permissionLauncher.launch(requiredPermissions())
-            },
-            onOpenSettings = {
-              openAppSettings(context)
-            },
-            onResumeTransfer = {
-              if (!hasSmsPermission) {
-                permissionLauncher.launch(requiredPermissions())
-              } else {
-                viewModel.startTransfer(
-                  onSyncActivated = { SmsSyncService.start(context) },
-                )
-              }
-            },
-            onStopTransfer = {
-              viewModel.stopTransfer { SmsSyncService.stop(context) }
-            },
-            onCopyMessage = { sms ->
-              val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-              clipboard?.setPrimaryClip(ClipData.newPlainText("SMS", sms.body))
-              scope.launch {
-                snackbarHostState.showSnackbar(context.getString(R.string.copied_to_clipboard))
-              }
-            },
-          )
-        }
+            } else {
+              viewModel.toggleTransfer(
+                active = true,
+                onStartService = { SmsSyncService.start(context) },
+                onStopService = { SmsSyncService.stop(context) },
+              )
+            }
+          },
+          onStopTransfer = {
+            viewModel.toggleTransfer(
+              active = false,
+              onStartService = { SmsSyncService.start(context) },
+              onStopService = { SmsSyncService.stop(context) },
+            )
+          },
+          onCopyMessage = { sms ->
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("SMS", sms.body))
+            scope.launch {
+              snackbarHostState.showSnackbar(context.getString(R.string.copied_to_clipboard))
+            }
+          },
+        )
       }
     }
   }
 }
 
 @Composable
-private fun ColumnScope.SenderBridgeContent(
-  session: ChannelSession,
-  channel: TransferChannel?,
-  messagesState: UiState<List<DecryptedSms>>,
+private fun ColumnScope.DeviceBridgeContent(
+  uiState: SmsBridgeUiState,
+  device: DeviceRegistration?,
+  messagesState: UiState<List<SyncedSms>>,
   hasSmsPermission: Boolean,
   showSettingsFallback: Boolean,
-  isSubmitting: Boolean,
-  errorMessage: String?,
   onRequestPermission: () -> Unit,
   onOpenSettings: () -> Unit,
+  onRetryAdmin: () -> Unit,
   onResumeTransfer: () -> Unit,
   onStopTransfer: () -> Unit,
-  onCopyMessage: (DecryptedSms) -> Unit,
+  onCopyMessage: (SyncedSms) -> Unit,
 ) {
-  val syncedCount = (messagesState as? UiState.Success)?.data?.size ?: (channel?.messageCount?.toInt() ?: 0)
+  val syncedCount = (messagesState as? UiState.Success)?.data?.size
+    ?: (device?.smsCount?.toInt() ?: 0)
 
   AnimatedContent(
-    targetState = hasSmsPermission,
+    targetState = Triple(
+      hasSmsPermission,
+      uiState.adminStatus is AdminConfigStatus.MissingAdmin || !uiState.isAuthReady,
+      uiState.isAuthenticating,
+    ),
     transitionSpec = { fadeIn() togetherWith fadeOut() },
     label = "permission_to_live_bridge",
-  ) { permissionGranted ->
-    if (!permissionGranted) {
-      OneTapPermissionHeroCard(
-        username = session.username,
-        showSettingsFallback = showSettingsFallback,
-        onRequestPermission = onRequestPermission,
-        onOpenSettings = onOpenSettings,
-      )
-    } else {
-      LiveBridgeStatusCard(
-        session = session,
-        channel = channel,
-        syncedCount = syncedCount,
-        isSubmitting = isSubmitting,
-        onResumeTransfer = onResumeTransfer,
-        onStopTransfer = onStopTransfer,
-      )
+  ) { (permissionGranted, waitingAdminOrAuth, isAuthenticating) ->
+    when {
+      !permissionGranted -> {
+        OneTapPermissionHeroCard(
+          deviceName = uiState.deviceName,
+          showSettingsFallback = showSettingsFallback,
+          onRequestPermission = onRequestPermission,
+          onOpenSettings = onOpenSettings,
+        )
+      }
+
+      waitingAdminOrAuth && device == null -> {
+        WaitingForAdminCard(
+          deviceName = uiState.deviceName,
+          isChecking = isAuthenticating || uiState.isSubmitting,
+          onRetry = onRetryAdmin,
+        )
+      }
+
+      else -> {
+        LiveBridgeStatusCard(
+          deviceName = uiState.deviceName,
+          device = device,
+          syncedCount = syncedCount,
+          isSubmitting = uiState.isSubmitting,
+          onResumeTransfer = onResumeTransfer,
+          onStopTransfer = onStopTransfer,
+        )
+      }
     }
   }
 
-  if (!errorMessage.isNullOrBlank()) {
+  if (!uiState.errorMessage.isNullOrBlank()) {
     Surface(
       color = MaterialTheme.colorScheme.errorContainer,
       shape = MaterialTheme.shapes.small,
       modifier = Modifier.fillMaxWidth(),
     ) {
       Text(
-        text = errorMessage,
+        text = uiState.errorMessage,
         color = MaterialTheme.colorScheme.onErrorContainer,
         style = MaterialTheme.typography.bodyMedium,
         modifier = Modifier.padding(12.dp),
@@ -312,7 +315,7 @@ private fun ColumnScope.SenderBridgeContent(
     }
   }
 
-  if (hasSmsPermission && channel != null) {
+  if (hasSmsPermission && device != null) {
     when (messagesState) {
       is UiState.Loading -> {
         Box(

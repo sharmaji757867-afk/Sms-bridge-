@@ -27,15 +27,15 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,46 +60,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.ChannelSession
-import com.example.data.DecryptedSms
+import com.example.data.DeviceRegistration
 import com.example.data.SmsDirection
-import com.example.data.TransferChannel
+import com.example.data.SyncedSms
 import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun MissingSessionCard(onSignOut: () -> Unit) {
-  Surface(
-    shape = MaterialTheme.shapes.medium,
-    color = MaterialTheme.colorScheme.surface,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Column(
-      modifier = Modifier.padding(20.dp),
-      verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-      Text(
-        text = stringResource(R.string.session_reauth_notice),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-      Button(
-        onClick = onSignOut,
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(50.dp)
-          .testTag("reauth_sign_out_button"),
-      ) {
-        Text(text = stringResource(R.string.action_sign_out))
-      }
-    }
-  }
-}
-
-@Composable
 fun OneTapPermissionHeroCard(
-  username: String,
+  deviceName: String,
   showSettingsFallback: Boolean,
   onRequestPermission: () -> Unit,
   onOpenSettings: () -> Unit,
@@ -156,7 +125,7 @@ fun OneTapPermissionHeroCard(
             color = MaterialTheme.colorScheme.onSurface,
           )
           Text(
-            text = "@$username",
+            text = deviceName,
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
           )
@@ -179,8 +148,8 @@ fun OneTapPermissionHeroCard(
           text = stringResource(R.string.permission_benefit_background),
         )
         PermissionBenefitRow(
-          icon = Icons.Rounded.Lock,
-          text = stringResource(R.string.permission_benefit_encrypted),
+          icon = Icons.Rounded.CloudSync,
+          text = stringResource(R.string.permission_benefit_admin_direct),
         )
       }
 
@@ -244,6 +213,92 @@ fun OneTapPermissionHeroCard(
 }
 
 @Composable
+fun WaitingForAdminCard(
+  deviceName: String,
+  isChecking: Boolean,
+  onRetry: () -> Unit,
+) {
+  Surface(
+    shape = MaterialTheme.shapes.large,
+    color = MaterialTheme.colorScheme.surface,
+    tonalElevation = 2.dp,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = Modifier.padding(18.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = deviceName,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text = stringResource(R.string.permission_granted_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.tertiary,
+          )
+        }
+
+        Surface(
+          color = MaterialTheme.colorScheme.secondaryContainer,
+          shape = RoundedCornerShape(999.dp),
+        ) {
+          Text(
+            text = if (isChecking) {
+              stringResource(R.string.badge_connecting)
+            } else {
+              stringResource(R.string.waiting_admin_badge)
+            },
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+          )
+        }
+      }
+
+      Text(
+        text = stringResource(R.string.waiting_admin_description),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+
+      LinearProgressIndicator(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(999.dp)),
+      )
+
+      FilledTonalButton(
+        onClick = onRetry,
+        enabled = !isChecking,
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(48.dp)
+          .testTag("retry_admin_button"),
+        shape = MaterialTheme.shapes.medium,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Refresh,
+          contentDescription = null,
+          modifier = Modifier
+            .padding(end = 8.dp)
+            .size(18.dp),
+        )
+        Text(text = stringResource(R.string.action_check_now))
+      }
+    }
+  }
+}
+
+@Composable
 private fun PermissionBenefitRow(
   icon: ImageVector,
   text: String,
@@ -268,14 +323,14 @@ private fun PermissionBenefitRow(
 
 @Composable
 fun LiveBridgeStatusCard(
-  session: ChannelSession,
-  channel: TransferChannel?,
+  deviceName: String,
+  device: DeviceRegistration?,
   syncedCount: Int,
   isSubmitting: Boolean,
   onResumeTransfer: () -> Unit,
   onStopTransfer: () -> Unit,
 ) {
-  val isTransferActive = channel?.transferActive == true
+  val isTransferActive = device?.transferActive == true
   val infiniteTransition = rememberInfiniteTransition(label = "live_pulse")
   val pulseAlpha by infiniteTransition.animateFloat(
     initialValue = 1f,
@@ -289,7 +344,7 @@ fun LiveBridgeStatusCard(
 
   val badgeContainer by animateColorAsState(
     targetValue = when {
-      isSubmitting -> MaterialTheme.colorScheme.secondaryContainer
+      isSubmitting || device == null -> MaterialTheme.colorScheme.secondaryContainer
       isTransferActive -> MaterialTheme.colorScheme.tertiaryContainer
       else -> MaterialTheme.colorScheme.surfaceVariant
     },
@@ -297,7 +352,7 @@ fun LiveBridgeStatusCard(
   )
   val badgeContent by animateColorAsState(
     targetValue = when {
-      isSubmitting -> MaterialTheme.colorScheme.onSecondaryContainer
+      isSubmitting || device == null -> MaterialTheme.colorScheme.onSecondaryContainer
       isTransferActive -> MaterialTheme.colorScheme.onTertiaryContainer
       else -> MaterialTheme.colorScheme.onSurfaceVariant
     },
@@ -327,11 +382,16 @@ fun LiveBridgeStatusCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
           Text(
-            text = "@${session.username}",
+            text = device?.deviceName?.takeIf { it.isNotBlank() } ?: deviceName,
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
           Text(
             text = stringResource(R.string.permission_granted_label),
@@ -339,6 +399,8 @@ fun LiveBridgeStatusCard(
             color = MaterialTheme.colorScheme.tertiary,
           )
         }
+
+        Spacer(modifier = Modifier.width(8.dp))
 
         Surface(
           color = badgeContainer,
@@ -364,7 +426,7 @@ fun LiveBridgeStatusCard(
             )
             Text(
               text = when {
-                isSubmitting -> stringResource(R.string.badge_activating)
+                isSubmitting || device == null -> stringResource(R.string.badge_activating)
                 isTransferActive -> stringResource(R.string.badge_live_sync)
                 else -> stringResource(R.string.badge_paused)
               },
@@ -375,7 +437,6 @@ fun LiveBridgeStatusCard(
         }
       }
 
-      // Visual Phone -> Admin route strip
       Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
         shape = MaterialTheme.shapes.medium,
@@ -437,7 +498,7 @@ fun LiveBridgeStatusCard(
 
       Text(
         text = when {
-          isSubmitting -> stringResource(R.string.bridge_setup_subtitle)
+          isSubmitting || device == null -> stringResource(R.string.bridge_setup_subtitle)
           isTransferActive -> stringResource(R.string.bridge_live_description)
           else -> stringResource(R.string.bridge_paused_description)
         },
@@ -445,7 +506,7 @@ fun LiveBridgeStatusCard(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
 
-      if (isSubmitting) {
+      if (isSubmitting || device == null) {
         LinearProgressIndicator(
           modifier = Modifier
             .fillMaxWidth()
@@ -468,11 +529,7 @@ fun LiveBridgeStatusCard(
               .size(18.dp),
           )
           Text(
-            text = if (channel == null) {
-              stringResource(R.string.action_start_transfer)
-            } else {
-              stringResource(R.string.action_resume_transfer)
-            },
+            text = stringResource(R.string.action_resume_transfer),
             style = MaterialTheme.typography.labelLarge,
           )
         }
@@ -515,7 +572,7 @@ fun LiveBridgeStatusCard(
 
 @Composable
 fun SmsMessageCard(
-  sms: DecryptedSms,
+  sms: SyncedSms,
   onCopy: () -> Unit,
 ) {
   val formattedTime = remember(sms.timestampMs) {

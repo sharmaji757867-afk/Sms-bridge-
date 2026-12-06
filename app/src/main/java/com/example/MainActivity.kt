@@ -29,7 +29,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,17 +37,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.auth.AuthRepository
-import com.example.auth.authStateFlow
-import com.example.data.SessionKeyStore
+import com.example.auth.DeviceAuthManager
+import com.example.data.DeviceConfigStore
 import com.example.data.SmsBridgeRepository
-import com.example.sync.SmsSyncService
-import com.example.ui.AuthScreen
-import com.example.ui.AuthViewModel
 import com.example.ui.SmsBridgeScreen
 import com.example.ui.SmsBridgeViewModel
 import com.example.ui.theme.SmsBridgeTheme
@@ -233,54 +227,20 @@ fun AppContent(
   auth: FirebaseAuth,
   db: FirebaseFirestore,
 ) {
-  val context = LocalContext.current
-  val currentUser by auth.authStateFlow()
-    .collectAsStateWithLifecycle(initialValue = auth.currentUser)
-
-  val authViewModel: AuthViewModel = viewModel(
+  val smsBridgeViewModel: SmsBridgeViewModel = viewModel(
     factory = viewModelFactory {
       initializer {
         val app = checkNotNull(this[APPLICATION_KEY]) {
           "APPLICATION_KEY missing from CreationExtras"
         }
-        AuthViewModel(
-          authRepository = AuthRepository(db, auth),
-          smsBridgeRepository = SmsBridgeRepository(db, auth),
-          sessionKeyStore = SessionKeyStore(app),
+        val configStore = DeviceConfigStore(app)
+        SmsBridgeViewModel(
+          repository = SmsBridgeRepository(db, auth),
+          authManager = DeviceAuthManager(configStore, auth),
+          configStore = configStore,
         )
       }
     },
   )
-  val authUiState by authViewModel.uiState.collectAsStateWithLifecycle()
-
-  val user = currentUser
-  if (user == null || authUiState.isAuthSetupInProgress) {
-    AuthScreen(viewModel = authViewModel)
-  } else {
-    val uid = user.uid
-    key(uid) {
-      val smsBridgeViewModel: SmsBridgeViewModel = viewModel(
-        key = uid,
-        factory = viewModelFactory {
-          initializer {
-            val app = checkNotNull(this[APPLICATION_KEY]) {
-              "APPLICATION_KEY missing from CreationExtras"
-            }
-            SmsBridgeViewModel(
-              repository = SmsBridgeRepository(db, auth),
-              sessionKeyStore = SessionKeyStore(app),
-              currentUserId = uid,
-            )
-          }
-        },
-      )
-      SmsBridgeScreen(
-        viewModel = smsBridgeViewModel,
-        onSignOut = {
-          SmsSyncService.stop(context)
-          authViewModel.signOut(uid)
-        },
-      )
-    }
-  }
+  SmsBridgeScreen(viewModel = smsBridgeViewModel)
 }

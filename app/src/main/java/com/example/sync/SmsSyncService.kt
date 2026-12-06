@@ -21,17 +21,17 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.auth.DeviceAuthManager
+import com.example.data.DeviceConfigStore
 import com.example.data.LocalSmsReader
-import com.example.data.SessionKeyStore
 import com.example.data.SmsBridgeRepository
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
 class SmsSyncService : Service() {
@@ -39,6 +39,7 @@ class SmsSyncService : Service() {
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private var contentObserver: ContentObserver? = null
   private var debounceJob: Job? = null
+  private var remoteStateJob: Job? = null
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -50,21 +51,20 @@ class SmsSyncService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    val uid = Firebase.auth.currentUser?.uid?.takeIf { it.isNotBlank() }
-    val keyStore = SessionKeyStore(applicationContext)
-    if (uid == null ||
-      !keyStore.isTransferEnabled(uid) ||
-      keyStore.isTransferPaused(uid) ||
-      keyStore.loadSession(uid) == null
-    ) {
+    val hasPermission = hasSmsPermission()
+    val configStore = DeviceConfigStore(applicationContext)
+    if (!hasPermission || configStore.isTransferPaused()) {
       stopSelf()
       return START_NOT_STICKY
     }
     startInForeground()
+    observeRemoteTransferState()
     return START_STICKY
   }
 
   override fun onDestroy() {
+    remoteStateJob?.cancel()
+    remoteStateJob = null
     contentObserver?.let {
       try {
         contentResolver.unregisterContentObserver(it)
@@ -76,10 +76,21 @@ class SmsSyncService : Service() {
     super.onDestroy()
   }
 
+  private fun hasSmsPermission(): Boolean {
+    val hasRead = ContextCompat.checkSelfPermission(
+      applicationContext,
+      Manifest.permission.READ_SMS,
+    ) == PackageManager.PERMISSION_GRANTED
+    val hasReceive = ContextCompat.checkSelfPermission(
+      applicationContext,
+      Manifest.permission.RECEIVE_SMS,
+    ) == PackageManager.PERMISSION_GRANTED
+    return hasRead || hasReceive
+  }
+
   private fun startInForeground() {
-    val uid = Firebase.auth.currentUser?.uid
-    val username = uid?.let { SessionKeyStore(applicationContext).loadSession(it)?.username }
-    val notification = buildNotification(username)
+    val deviceName = DeviceConfigStore(applicationContext).getDeviceName()
+    val notification = buildNotification(deviceName)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       startForeground(
         NOTIFICATION_ID,
@@ -88,6 +99,27 @@ class SmsSyncService : Service() {
       )
     } else {
       startForeground(NOTIFICATION_ID, notification)
+    }
+  }
+
+  private fun observeRemoteTransferState() {
+    if (remoteStateJob?.isActive == true) return
+    remoteStateJob = serviceScope.launch {
+      val configStore = DeviceConfigStore(applicationContext)
+      val authResult = DeviceAuthManager(configStore).ensureSignedIn()
+      if (authResult.isFailure) return@launch
+      val creds = configStore.getOrCreateCredentials()
+      val repository = SmsBridgeRepository(applicationContext)
+      repository.observeDevice(creds.deviceId)
+        .catch { error ->
+          Log.w(TAG, "Device state listener interrupted", error)
+        }
+        .collect { device ->
+          if (device != null && !device.transferActive) {
+            configStore.setTransferPaused(true)
+            stopSelf()
+          }
+        }
     }
   }
 
@@ -118,13 +150,15 @@ class SmsSyncService : Service() {
       ) == PackageManager.PERMISSION_GRANTED
       if (!hasRead) return@launch
 
-      val uid = Firebase.auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return@launch
-      val keyStore = SessionKeyStore(applicationContext)
-      if (!keyStore.isTransferEnabled(uid) || keyStore.isTransferPaused(uid)) return@launch
-      val session = keyStore.loadSession(uid) ?: return@launch
+      val configStore = DeviceConfigStore(applicationContext)
+      if (configStore.isTransferPaused()) return@launch
 
-      val syncSinceMs = keyStore.getSyncSinceMs(uid).let { stored ->
-        if (stored > 0L) stored else System.currentTimeMillis().also { keyStore.setSyncSinceMs(uid, it) }
+      val authResult = DeviceAuthManager(configStore).ensureSignedIn()
+      if (authResult.isFailure) return@launch
+
+      val creds = configStore.getOrCreateCredentials()
+      val syncSinceMs = configStore.getSyncSinceMs().let { stored ->
+        if (stored > 0L) stored else System.currentTimeMillis().also { configStore.setSyncSinceMs(it) }
       }
 
       val latestNew = try {
@@ -136,7 +170,13 @@ class SmsSyncService : Service() {
         emptyList()
       }
       if (latestNew.isNotEmpty()) {
-        SmsBridgeRepository(applicationContext).syncIncomingFromBackground(session, latestNew)
+        SmsBridgeRepository(applicationContext).syncIncomingFromBackground(
+          deviceId = creds.deviceId,
+          deviceName = configStore.getDeviceName(),
+          cachedAdminUid = configStore.getAdminUid(),
+          newMessages = latestNew,
+          configStore = configStore,
+        )
       }
     }
   }
@@ -155,7 +195,7 @@ class SmsSyncService : Service() {
     }
   }
 
-  private fun buildNotification(username: String?): Notification {
+  private fun buildNotification(deviceName: String): Notification {
     val openIntent = Intent(this, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
@@ -165,11 +205,7 @@ class SmsSyncService : Service() {
       openIntent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
-    val text = if (!username.isNullOrBlank()) {
-      getString(R.string.sync_notification_text_user, username)
-    } else {
-      getString(R.string.sync_notification_text)
-    }
+    val text = getString(R.string.sync_notification_text_device, deviceName)
     return NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.mipmap.ic_launcher)
       .setContentTitle(getString(R.string.sync_notification_title))

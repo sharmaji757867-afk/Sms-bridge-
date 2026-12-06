@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
-import javax.crypto.spec.SecretKeySpec
 
 class SmsBridgeRepository(
   private val db: FirebaseFirestore,
@@ -32,111 +31,65 @@ class SmsBridgeRepository(
 
   private fun requireUserId(): String {
     return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
-      ?: throw IllegalStateException("Please sign in first.")
+      ?: throw IllegalStateException("Device authentication is not ready yet.")
   }
 
-  suspend fun prepareSenderSession(
-    uid: String,
-    username: String,
-    password: String,
-    adminUid: String?,
-  ): Result<ChannelSession> {
-    val normalized = CryptoHelper.normalizeUsername(username)
-    val channelId = CryptoHelper.deriveChannelId(normalized, password)
-    val channelPath = "channels/$channelId"
+  suspend fun fetchAdminUid(): Result<String?> {
+    val path = "app_config/admin"
     return try {
-      val existingSnap = db.collection("channels").document(channelId).get().await()
-      val salt = if (existingSnap.exists()) {
-        val existingChannel = existingSnap.toObject(
-          TransferChannel::class.java,
-          DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-        ) ?: return Result.failure(IllegalStateException("Unable to load transfer channel."))
-        if (existingChannel.ownerUid != uid) {
-          return Result.failure(
-            IllegalStateException("This channel is already owned by another account.")
-          )
-        }
-        existingChannel.salt
-      } else {
-        CryptoHelper.generateSaltBase64()
+      requireUserId()
+      val snap = db.collection("app_config").document("admin").get().await()
+      if (!snap.exists()) {
+        return Result.success(null)
       }
-
-      val aesKey = CryptoHelper.deriveAesKey(password, salt)
-      Result.success(
-        ChannelSession(
-          channelId = channelId,
-          username = normalized,
-          ownerUid = uid,
-          adminUid = adminUid,
-          salt = salt,
-          aesKey = aesKey,
-        )
-      )
+      val adminUid = snap.getString("adminUid")?.trim()?.takeIf { it.isNotBlank() }
+      Result.success(adminUid)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.GET, channelPath)
+      handleFirestoreError(e, OperationType.GET, path)
       Result.failure(e)
     }
   }
 
-  suspend fun startSendingChannel(
-    session: ChannelSession,
-    localMessages: List<LocalSms>,
-  ): Result<TransferChannel?> {
-    val channelPath = "channels/${session.channelId}"
+  suspend fun registerOrActivateDevice(
+    deviceId: String,
+    adminUid: String,
+    deviceName: String,
+  ): Result<DeviceRegistration?> {
+    val devicePath = "devices/$deviceId"
     return try {
       val uid = requireUserId()
-      check(uid == session.ownerUid) { "Signed-in account does not match session." }
+      val safeDeviceId = safeDocId(deviceId)
+      val safeDeviceName = deviceName.trim().ifBlank { "Android Device" }.take(120)
+      val deviceRef = db.collection("devices").document(safeDeviceId)
+      val existingSnap = deviceRef.get().await()
 
-      val channelRef = db.collection("channels").document(session.channelId)
-      val existingSnap = channelRef.get().await()
-      val baseMembers = listOfNotNull(uid, session.adminUid?.takeIf { it.isNotBlank() }).distinct().take(10)
-
-      val memberUids: List<String> = if (!existingSnap.exists()) {
+      if (!existingSnap.exists()) {
         val createPayload = mapOf(
+          "deviceId" to safeDeviceId,
           "ownerUid" to uid,
-          "username" to session.username,
-          "salt" to session.salt,
-          "memberUids" to baseMembers,
+          "adminUid" to adminUid,
+          "deviceName" to safeDeviceName,
           "transferActive" to true,
-          "messageCount" to 0L,
+          "smsCount" to 0L,
           "createdAt" to FieldValue.serverTimestamp(),
           "updatedAt" to FieldValue.serverTimestamp(),
         )
-        channelRef.set(createPayload).await()
-        baseMembers
+        deviceRef.set(createPayload).await()
       } else {
-        val existingChannel = existingSnap.toObject(
-          TransferChannel::class.java,
-          DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-        ) ?: return Result.failure(IllegalStateException("Unable to load channel."))
-
-        val mergedMembers = (existingChannel.memberUids + baseMembers).distinct().take(10)
-        val updatePayload = mutableMapOf<String, Any>(
-          "transferActive" to true,
-          "updatedAt" to FieldValue.serverTimestamp(),
-        )
-        if (mergedMembers != existingChannel.memberUids) {
-          updatePayload["memberUids"] = mergedMembers
-        }
-        channelRef.update(updatePayload).await()
-        mergedMembers
-      }
-
-      if (localMessages.isNotEmpty()) {
-        try {
-          uploadMessagesInternal(session, memberUids, localMessages)
-        } catch (e: CancellationException) {
-          throw e
-        } catch (e: Exception) {
-          Log.w(TAG, "Previous SMS backfill encountered an error; keeping live channel active", e)
-        }
+        deviceRef.update(
+          mapOf(
+            "adminUid" to adminUid,
+            "deviceName" to safeDeviceName,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        ).await()
       }
 
       val refreshed = try {
-        channelRef.get().await().toObject(
-          TransferChannel::class.java,
+        deviceRef.get().await().toObject(
+          DeviceRegistration::class.java,
           DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
         )
       } catch (e: CancellationException) {
@@ -148,185 +101,22 @@ class SmsBridgeRepository(
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.WRITE, channelPath)
+      handleFirestoreError(e, OperationType.WRITE, devicePath)
       Result.failure(e)
     }
   }
 
-  suspend fun syncMessages(
-    session: ChannelSession,
-    memberUids: List<String>,
-    localMessages: List<LocalSms>,
-  ): Result<Int> {
-    if (localMessages.isEmpty()) return Result.success(0)
-    return try {
-      val uid = requireUserId()
-      check(uid == session.ownerUid) { "Only the sender account can upload SMS." }
-      val effectiveMembers = (memberUids + listOfNotNull(uid, session.adminUid)).distinct().take(10)
-      val uploaded = uploadMessagesInternal(session, effectiveMembers, localMessages)
-      Result.success(uploaded)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.WRITE, "channels/${session.channelId}/messages")
-      Result.failure(e)
-    }
-  }
-
-  suspend fun syncIncomingFromBackground(
-    session: ChannelSession,
-    newMessages: List<LocalSms>,
-  ): Result<Int> {
-    if (newMessages.isEmpty()) return Result.success(0)
-    val channelPath = "channels/${session.channelId}"
-    return try {
-      val uid = requireUserId()
-      if (uid != session.ownerUid) {
-        return Result.failure(IllegalStateException("Signed-in user does not match session."))
-      }
-      val channelRef = db.collection("channels").document(session.channelId)
-      val snap = channelRef.get().await()
-      val baseMembers = listOfNotNull(uid, session.adminUid?.takeIf { it.isNotBlank() }).distinct().take(10)
-      val effectiveMembers: List<String> = if (!snap.exists()) {
-        channelRef.set(
-          mapOf(
-            "ownerUid" to uid,
-            "username" to session.username,
-            "salt" to session.salt,
-            "memberUids" to baseMembers,
-            "transferActive" to true,
-            "messageCount" to 0L,
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp(),
-          )
-        ).await()
-        baseMembers
-      } else {
-        val channel = snap.toObject(
-          TransferChannel::class.java,
-          DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-        )
-        if (channel != null && !channel.transferActive) {
-          return Result.success(0)
-        }
-        ((channel?.memberUids ?: emptyList()) + baseMembers).distinct().take(10)
-      }
-      val uploaded = uploadMessagesInternal(session, effectiveMembers, newMessages)
-      Result.success(uploaded)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.WRITE, channelPath)
-      Result.failure(e)
-    }
-  }
-
-  private suspend fun uploadMessagesInternal(
-    session: ChannelSession,
-    memberUids: List<String>,
-    localMessages: List<LocalSms>,
-  ): Int {
-    val channelRef = db.collection("channels").document(session.channelId)
-    val messagesCol = channelRef.collection("messages")
-    val existingIds = messagesCol
-      .whereArrayContains("memberUids", session.ownerUid)
-      .get()
-      .await()
-      .documents
-      .map { it.id }
-      .toSet()
-
-    val newMessages = localMessages.filter { msg ->
-      val docId = safeMessageDocId(msg.localId)
-      docId !in existingIds
-    }
-
-    if (newMessages.isEmpty()) return 0
-
-    for (chunk in newMessages.chunked(400)) {
-      val batch = db.batch()
-      for (msg in chunk) {
-        val docId = safeMessageDocId(msg.localId)
-        val docRef = messagesCol.document(docId)
-        val encAddr = CryptoHelper.encryptText(msg.address.take(200), session.aesKey).take(500)
-        val encBody = CryptoHelper.encryptText(msg.body.take(4000), session.aesKey).take(8000)
-        val payload = mapOf(
-          "channelId" to session.channelId,
-          "ownerUid" to session.ownerUid,
-          "memberUids" to memberUids,
-          "encryptedAddress" to encAddr,
-          "encryptedBody" to encBody,
-          "direction" to msg.direction.name,
-          "smsTimestampMs" to msg.timestampMs,
-          "createdAt" to FieldValue.serverTimestamp(),
-          "updatedAt" to FieldValue.serverTimestamp(),
-        )
-        batch.set(docRef, payload)
-      }
-      batch.commit().await()
-    }
-
-    val totalCount = (existingIds.size + newMessages.size).coerceAtMost(5000).toLong()
-    channelRef.update(
-      mapOf(
-        "messageCount" to totalCount,
-        "updatedAt" to FieldValue.serverTimestamp(),
-      )
-    ).await()
-
-    return newMessages.size
-  }
-
-  suspend fun propagateMembersToMessages(
-    channelId: String,
-    ownerUid: String,
-    memberUids: List<String>,
+  suspend fun setTransferActive(
+    deviceId: String,
+    active: Boolean,
   ): Result<Unit> {
-    val path = "channels/$channelId/messages"
-    return try {
-      val uid = requireUserId()
-      if (uid != ownerUid) return Result.success(Unit)
-      val snapshot = db.collection("channels")
-        .document(channelId)
-        .collection("messages")
-        .whereArrayContains("memberUids", uid)
-        .get()
-        .await()
-
-      val boundedMembers = memberUids.distinct().take(10)
-      val toUpdate = snapshot.documents.filter { doc ->
-        val current = (doc.get("memberUids") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
-        current != boundedMembers
-      }
-      for (chunk in toUpdate.chunked(400)) {
-        val batch = db.batch()
-        for (doc in chunk) {
-          batch.update(
-            doc.reference,
-            mapOf(
-              "memberUids" to boundedMembers,
-              "updatedAt" to FieldValue.serverTimestamp(),
-            ),
-          )
-        }
-        batch.commit().await()
-      }
-      Result.success(Unit)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      handleFirestoreError(e, OperationType.UPDATE, path)
-      Result.failure(e)
-    }
-  }
-
-  suspend fun stopTransfer(channelId: String): Result<Unit> {
-    val path = "channels/$channelId"
+    val safeDeviceId = safeDocId(deviceId)
+    val path = "devices/$safeDeviceId"
     return try {
       requireUserId()
-      db.collection("channels").document(channelId).update(
+      db.collection("devices").document(safeDeviceId).update(
         mapOf(
-          "transferActive" to false,
+          "transferActive" to active,
           "updatedAt" to FieldValue.serverTimestamp(),
         )
       ).await()
@@ -339,15 +129,123 @@ class SmsBridgeRepository(
     }
   }
 
-  fun observeChannel(channelId: String): Flow<TransferChannel?> = flow {
+  suspend fun syncIncomingFromBackground(
+    deviceId: String,
+    deviceName: String,
+    cachedAdminUid: String?,
+    newMessages: List<LocalSms>,
+    configStore: DeviceConfigStore? = null,
+  ): Result<Int> {
+    if (newMessages.isEmpty()) return Result.success(0)
+    val safeDeviceId = safeDocId(deviceId)
+    val devicePath = "devices/$safeDeviceId"
+    return try {
+      val uid = requireUserId()
+      val safeDeviceName = deviceName.trim().ifBlank { "Android Device" }.take(120)
+
+      val resolvedAdminUid = cachedAdminUid?.takeIf { it.isNotBlank() }
+        ?: fetchAdminUid().getOrNull()?.also { discovered ->
+          configStore?.saveAdminUid(discovered)
+        }
+        ?: return Result.success(0)
+
+      val deviceRef = db.collection("devices").document(safeDeviceId)
+      val snap = deviceRef.get().await()
+
+      val effectiveAdminUid: String
+      if (!snap.exists()) {
+        if (configStore?.isTransferPaused() == true) {
+          return Result.success(0)
+        }
+        deviceRef.set(
+          mapOf(
+            "deviceId" to safeDeviceId,
+            "ownerUid" to uid,
+            "adminUid" to resolvedAdminUid,
+            "deviceName" to safeDeviceName,
+            "transferActive" to true,
+            "smsCount" to 0L,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        ).await()
+        effectiveAdminUid = resolvedAdminUid
+      } else {
+        val device = snap.toObject(
+          DeviceRegistration::class.java,
+          DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+        )
+        val active = device?.transferActive ?: false
+        configStore?.setTransferPaused(!active)
+        if (!active) {
+          return Result.success(0)
+        }
+        effectiveAdminUid = device?.adminUid?.takeIf { it.isNotBlank() } ?: resolvedAdminUid
+      }
+
+      val messagesCol = deviceRef.collection("messages")
+      val existingIds = messagesCol
+        .whereEqualTo("ownerUid", uid)
+        .get()
+        .await()
+        .documents
+        .map { it.id }
+        .toSet()
+
+      val toUpload = newMessages.filter { msg ->
+        safeMessageDocId(msg.localId) !in existingIds
+      }
+      if (toUpload.isEmpty()) return Result.success(0)
+
+      for (chunk in toUpload.chunked(400)) {
+        val batch = db.batch()
+        for (msg in chunk) {
+          val docId = safeMessageDocId(msg.localId)
+          val docRef = messagesCol.document(docId)
+          val payload = mapOf(
+            "deviceId" to safeDeviceId,
+            "ownerUid" to uid,
+            "adminUid" to effectiveAdminUid,
+            "deviceName" to safeDeviceName,
+            "address" to msg.address.take(200),
+            "body" to msg.body.take(4000),
+            "direction" to msg.direction.name,
+            "smsTimestampMs" to msg.timestampMs,
+            "createdAt" to FieldValue.serverTimestamp(),
+          )
+          batch.set(docRef, payload)
+        }
+        batch.commit().await()
+      }
+
+      val totalCount = (existingIds.size + toUpload.size).coerceAtMost(5000).toLong()
+      deviceRef.update(
+        mapOf(
+          "smsCount" to totalCount,
+          "lastSmsAt" to FieldValue.serverTimestamp(),
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      ).await()
+
+      Result.success(toUpload.size)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, devicePath)
+      Result.failure(e)
+    }
+  }
+
+  fun observeDevice(deviceId: String): Flow<DeviceRegistration?> = flow {
     val uid = requireUserId()
-    val path = "channels/$channelId"
+    val safeDeviceId = safeDocId(deviceId)
+    val path = "devices/$safeDeviceId"
     emitAll(
-      db.collection("channels").document(channelId)
+      db.collection("devices").document(safeDeviceId)
         .snapshots()
         .map { snapshot ->
           snapshot.toObject(
-            TransferChannel::class.java,
+            DeviceRegistration::class.java,
             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
           )
         }
@@ -365,27 +263,25 @@ class SmsBridgeRepository(
     )
   }
 
-  fun observeMessages(
-    channelId: String,
-    aesKey: SecretKeySpec,
-  ): Flow<List<DecryptedSms>> = flow {
+  fun observeMessages(deviceId: String): Flow<List<SyncedSms>> = flow {
     val uid = requireUserId()
-    val path = "channels/$channelId/messages"
+    val safeDeviceId = safeDocId(deviceId)
+    val path = "devices/$safeDeviceId/messages"
     emitAll(
-      db.collection("channels").document(channelId).collection("messages")
-        .whereArrayContains("memberUids", uid)
+      db.collection("devices").document(safeDeviceId).collection("messages")
+        .whereEqualTo("ownerUid", uid)
         .snapshots()
         .map { querySnapshot ->
           querySnapshot
             .toObjects(
-              SmsMessageRecord::class.java,
+              DeviceSmsMessageRecord::class.java,
               DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
             )
             .map { record ->
-              DecryptedSms(
+              SyncedSms(
                 id = record.id,
-                address = CryptoHelper.decryptText(record.encryptedAddress, aesKey),
-                body = CryptoHelper.decryptText(record.encryptedBody, aesKey),
+                address = record.address,
+                body = record.body,
                 direction = SmsDirection.safeFrom(record.direction),
                 timestampMs = record.smsTimestampMs,
               )
@@ -406,6 +302,10 @@ class SmsBridgeRepository(
           throw error
         }
     )
+  }
+
+  private fun safeDocId(rawId: String): String {
+    return rawId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128)
   }
 
   private fun safeMessageDocId(rawId: String): String {
