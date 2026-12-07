@@ -53,7 +53,7 @@ class SmsSyncService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val hasPermission = hasSmsPermission()
     val configStore = DeviceConfigStore(applicationContext)
-    if (!hasPermission || configStore.isTransferPaused()) {
+    if (!hasPermission || configStore.isTransferPaused() || configStore.isAdminSessionActive()) {
       stopSelf()
       return START_NOT_STICKY
     }
@@ -106,11 +106,17 @@ class SmsSyncService : Service() {
     if (remoteStateJob?.isActive == true) return
     remoteStateJob = serviceScope.launch {
       val configStore = DeviceConfigStore(applicationContext)
+      if (configStore.isAdminSessionActive()) {
+        stopSelf()
+        return@launch
+      }
       val authResult = DeviceAuthManager(configStore).ensureSignedIn()
-      if (authResult.isFailure) return@launch
-      val creds = configStore.getOrCreateCredentials()
+      val session = authResult.getOrNull() ?: return@launch
+      if (!configStore.isDeviceRegistered(session.uid, session.deviceId)) {
+        return@launch
+      }
       val repository = SmsBridgeRepository(applicationContext)
-      repository.observeDevice(creds.deviceId)
+      repository.observeDevice(session.deviceId)
         .catch { error ->
           Log.w(TAG, "Device state listener interrupted", error)
         }
@@ -151,7 +157,7 @@ class SmsSyncService : Service() {
       if (!hasRead) return@launch
 
       val configStore = DeviceConfigStore(applicationContext)
-      if (configStore.isTransferPaused()) return@launch
+      if (configStore.isTransferPaused() || configStore.isAdminSessionActive()) return@launch
 
       val authResult = DeviceAuthManager(configStore).ensureSignedIn()
       if (authResult.isFailure) return@launch

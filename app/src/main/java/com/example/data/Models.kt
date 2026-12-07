@@ -75,6 +75,20 @@ data class DeviceSession(
   val deviceName: String,
 )
 
+data class AdminSession(
+  val uid: String,
+  val username: String,
+  val email: String,
+  val isPrimaryAdmin: Boolean = true,
+  val activeAdminUidInConfig: String? = null,
+)
+
+enum class AppScreenMode {
+  DEVICE_SENDER,
+  ADMIN_LOGIN,
+  ADMIN_DASHBOARD,
+}
+
 sealed interface AdminConfigStatus {
   data object Checking : AdminConfigStatus
   data object MissingAdmin : AdminConfigStatus

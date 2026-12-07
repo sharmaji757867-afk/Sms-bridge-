@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.DeviceConfigStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,5 +37,25 @@ class ExampleRobolectricTest {
     assertTrue(first.email.startsWith("dev_"))
     assertTrue(first.email.endsWith("@smsbridge.app"))
     assertEquals(24, first.password.length)
+  }
+
+  @Test
+  fun `device config store tracks admin session and registration cleanly`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val store = DeviceConfigStore(context)
+
+    assertFalse(store.isAdminSessionActive())
+    store.setAdminSessionActive(true, "m__")
+    assertTrue(store.isAdminSessionActive())
+    assertEquals("m__", store.getAdminUsername())
+
+    store.setAdminSessionActive(false, null)
+    assertFalse(store.isAdminSessionActive())
+    assertNull(store.getAdminUsername())
+
+    assertFalse(store.isDeviceRegistered("uid_1", "dev_1"))
+    store.markDeviceRegistered("uid_1", "dev_1")
+    assertTrue(store.isDeviceRegistered("uid_1", "dev_1"))
+    assertFalse(store.isDeviceRegistered("uid_2", "dev_1"))
   }
 }

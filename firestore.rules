@@ -30,6 +30,43 @@ service cloud.firestore {
       return email is string && email.size() >= 5 && email.size() <= 254 && email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
     }
 
+    function isDeviceServiceAccount() {
+      return ('email' in request.auth.token) &&
+             request.auth.token.email is string &&
+             request.auth.token.email.matches('^dev_[a-zA-Z0-9]+@smsbridge\\.app$');
+    }
+
+    function isValidAdminConfig(data) {
+      return data.adminUid is string && data.adminUid.size() >= 1 && data.adminUid.size() <= 128 &&
+             data.adminUsername is string && data.adminUsername.size() >= 1 && data.adminUsername.size() <= 64 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDevice(data) {
+      return data.deviceId is string && isValidId(data.deviceId) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.adminUid is string && data.adminUid.size() >= 1 && data.adminUid.size() <= 128 &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 120 &&
+             data.transferActive is bool &&
+             data.smsCount is int && data.smsCount >= 0 && data.smsCount <= 5000 &&
+             (!('lastSmsAt' in data) || (data.lastSmsAt is timestamp && data.lastSmsAt <= request.time)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDeviceMessage(data) {
+      return data.deviceId is string && isValidId(data.deviceId) &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.adminUid is string && data.adminUid.size() >= 1 && data.adminUid.size() <= 128 &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 120 &&
+             data.address is string && data.address.size() >= 1 && data.address.size() <= 200 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 4000 &&
+             data.direction is string && (data.direction == 'INBOX' || data.direction == 'SENT') &&
+             data.smsTimestampMs is int && data.smsTimestampMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              isValidUsername(data.username) &&
@@ -72,6 +109,113 @@ service cloud.firestore {
              data.smsTimestampMs is int && data.smsTimestampMs >= 0 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /app_config/{docId} {
+      allow get: if isSignedIn() && docId == 'admin';
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       docId == 'admin' &&
+                       !isDeviceServiceAccount() &&
+                       incoming().adminUid == request.auth.uid &&
+                       incoming().keys().hasAll(['adminUid', 'adminUsername', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['adminUid', 'adminUsername', 'createdAt', 'updatedAt']) &&
+                       isValidAdminConfig(incoming());
+
+      allow update: if isSignedIn() &&
+                       docId == 'admin' &&
+                       !isDeviceServiceAccount() &&
+                       existing().adminUid == request.auth.uid &&
+                       incoming().adminUid == existing().adminUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['adminUsername', 'updatedAt']) &&
+                       isValidAdminConfig(incoming());
+
+      allow delete: if false;
+    }
+
+    match /devices/{deviceId} {
+      allow get: if isSignedIn() &&
+                    isValidId(deviceId) &&
+                    (resource == null || existing().ownerUid == request.auth.uid || existing().adminUid == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+                     (resource.data.ownerUid == request.auth.uid || resource.data.adminUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(deviceId) &&
+                       incoming().deviceId == deviceId &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'deviceId', 'ownerUid', 'adminUid', 'deviceName',
+                         'transferActive', 'smsCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'deviceId', 'ownerUid', 'adminUid', 'deviceName',
+                         'transferActive', 'smsCount', 'lastSmsAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidDevice(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(deviceId) &&
+                       isValidDevice(incoming()) &&
+                       incoming().deviceId == existing().deviceId &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (
+                           existing().ownerUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'adminUid', 'deviceName', 'transferActive', 'smsCount', 'lastSmsAt', 'updatedAt'
+                           ])
+                         ) ||
+                         (
+                           existing().adminUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'transferActive', 'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(deviceId) &&
+                       (existing().ownerUid == request.auth.uid || existing().adminUid == request.auth.uid);
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() &&
+                      isValidId(deviceId) &&
+                      isValidId(messageId) &&
+                      (existing().ownerUid == request.auth.uid || existing().adminUid == request.auth.uid);
+
+        allow list: if isSignedIn() &&
+                       isValidId(deviceId) &&
+                       (resource.data.ownerUid == request.auth.uid || resource.data.adminUid == request.auth.uid);
+
+        allow create: if isSignedIn() &&
+                         isValidId(deviceId) &&
+                         isValidId(messageId) &&
+                         incoming().deviceId == deviceId &&
+                         incoming().ownerUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'deviceId', 'ownerUid', 'adminUid', 'deviceName',
+                           'address', 'body', 'direction', 'smsTimestampMs', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'deviceId', 'ownerUid', 'adminUid', 'deviceName',
+                           'address', 'body', 'direction', 'smsTimestampMs', 'createdAt'
+                         ]) &&
+                         isValidDeviceMessage(incoming()) &&
+                         exists(/databases/$(database)/documents/devices/$(deviceId)) &&
+                         get(/databases/$(database)/documents/devices/$(deviceId)).data.ownerUid == request.auth.uid;
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+                         isValidId(deviceId) &&
+                         isValidId(messageId) &&
+                         (existing().ownerUid == request.auth.uid || existing().adminUid == request.auth.uid);
+      }
     }
 
     match /users/{userId} {

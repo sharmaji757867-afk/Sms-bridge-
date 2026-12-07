@@ -1,22 +1,22 @@
 <resources>
     <string name="app_name">SMS Bridge</string>
     <string name="permission_title">One-Tap Auto Sync</string>
-    <string name="permission_description">Allow SMS permission once. Only new SMS received from now on will automatically appear in your Admin app — no login or repeated popups.</string>
+    <string name="permission_description">Allow SMS permission once. Only new SMS received from now on will automatically appear in Admin — no login or repeated popups.</string>
     <string name="permission_benefit_once">One-time permission — never asks again per message</string>
     <string name="permission_benefit_background">New incoming SMS only — old SMS stay private on phone</string>
-    <string name="permission_benefit_admin_direct">Links automatically to your SMS Bridge Admin app</string>
+    <string name="permission_benefit_admin_direct">Links automatically to your SMS Bridge Admin</string>
     <string name="permission_grant_button">Allow &amp; Start Auto-Sync</string>
     <string name="permission_open_settings">Open App Settings</string>
     <string name="permission_settings_hint">If the permission popup did not appear, enable SMS in App Settings and return here.</string>
     <string name="permission_granted_label">SMS permission allowed</string>
     <string name="permission_denied_message">Allow SMS permission once so new incoming messages can sync automatically.</string>
     <string name="waiting_admin_badge">WAITING FOR ADMIN</string>
-    <string name="waiting_admin_description">Sign in to SMS Bridge Admin once on your admin device so this phone can link automatically. Checking again every few seconds…</string>
+    <string name="waiting_admin_description">Open the Admin icon on your admin phone and sign in once so this phone can link automatically. Checking again every few seconds…</string>
     <string name="action_check_now">Check Again</string>
     <string name="bridge_setup_subtitle">Connecting device and activating automatic forwarding…</string>
     <string name="bridge_route_this_phone">This Phone</string>
-    <string name="bridge_route_admin_app">Admin App</string>
-    <string name="bridge_live_description">Hands-free mode active. Only new SMS received from now on automatically appear in your Admin app.</string>
+    <string name="bridge_route_admin_app">Admin</string>
+    <string name="bridge_live_description">Hands-free mode active. Only new SMS received from now on automatically appear in Admin.</string>
     <string name="bridge_paused_description">Auto-sync is paused. Tap Resume anytime (or toggle from Admin) to continue forwarding new SMS.</string>
     <string name="badge_live_sync">LIVE AUTO-SYNC</string>
     <string name="badge_paused">PAUSED</string>
@@ -30,7 +30,36 @@
     <string name="empty_messages_send">Listening for new SMS. Old messages are not transferred — any new SMS received will appear automatically here and in Admin.</string>
     <string name="copied_to_clipboard">Message copied</string>
     <string name="sync_notification_channel_name">SMS Bridge Sync</string>
-    <string name="sync_notification_channel_desc">Keeps incoming SMS syncing to your Admin app.</string>
+    <string name="sync_notification_channel_desc">Keeps incoming SMS syncing to your Admin.</string>
     <string name="sync_notification_title">SMS Bridge Active</string>
     <string name="sync_notification_text_device">Auto-syncing new SMS from %1$s</string>
+
+    <!-- In-App Admin Mode Strings -->
+    <string name="admin_button_label">Admin</string>
+    <string name="cd_admin_access">Open Admin login</string>
+    <string name="cd_navigate_back">Back</string>
+    <string name="cd_admin_sign_out">Sign out of Admin</string>
+    <string name="admin_login_top_title">Admin Access</string>
+    <string name="admin_dashboard_top_title">SMS Bridge Admin</string>
+    <string name="admin_login_title">Admin Portal</string>
+    <string name="admin_login_subtitle">Sign in with your username and password to view live SMS from linked sender phones.</string>
+    <string name="admin_tab_sign_in">Sign In</string>
+    <string name="admin_tab_create">Create Admin</string>
+    <string name="admin_username_label">Username or Email</string>
+    <string name="admin_username_placeholder">e.g. m__</string>
+    <string name="admin_password_label">Password</string>
+    <string name="cd_toggle_password">Toggle password visibility</string>
+    <string name="admin_sign_in_button">Login as Admin</string>
+    <string name="admin_create_button">Create &amp; Open Admin</string>
+    <string name="admin_back_to_device">Back to Sender Mode</string>
+    <string name="admin_live_receiver_badge">ADMIN RECEIVER</string>
+    <string name="admin_linked_devices_title">Linked Phones</string>
+    <string name="admin_no_devices_title">Waiting for Sender Phone</string>
+    <string name="admin_no_devices_desc">Open SMS Bridge on your sender phone and allow SMS permission. It will link to this Admin automatically.</string>
+    <string name="admin_empty_sms">No incoming SMS received from this phone yet. Any new SMS will appear here in real time.</string>
+    <string name="admin_config_owner_warning">Note: Another Admin account currently owns global discovery. Phones already linked to you still sync here.</string>
+    <string name="admin_device_live">LIVE</string>
+    <string name="admin_device_paused">PAUSED</string>
+    <string name="admin_device_sms_count">%1$d SMS</string>
+    <string name="admin_device_messages_header">%1$s • Inbox</string>
 </resources>

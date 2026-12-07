@@ -22,9 +22,15 @@ class DeviceAuthManager(
     auth = Firebase.auth,
   )
 
-  suspend fun ensureSignedIn(): Result<DeviceSession> {
+  suspend fun ensureSignedIn(allowSwitchFromAdmin: Boolean = false): Result<DeviceSession> {
     return try {
       authMutex.withLock {
+        if (!allowSwitchFromAdmin && configStore.isAdminSessionActive()) {
+          return@withLock Result.failure(
+            IllegalStateException("Admin mode is active on this device.")
+          )
+        }
+
         val creds = configStore.getOrCreateCredentials()
         val current = auth.currentUser
         if (current != null && current.email.equals(creds.email, ignoreCase = true)) {

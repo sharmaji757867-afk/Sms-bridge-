@@ -31,7 +31,7 @@ class SmsBridgeRepository(
 
   private fun requireUserId(): String {
     return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
-      ?: throw IllegalStateException("Device authentication is not ready yet.")
+      ?: throw IllegalStateException("Authentication session is not ready yet.")
   }
 
   suspend fun fetchAdminUid(): Result<String?> {
@@ -56,11 +56,12 @@ class SmsBridgeRepository(
     deviceId: String,
     adminUid: String,
     deviceName: String,
+    configStore: DeviceConfigStore? = null,
   ): Result<DeviceRegistration?> {
-    val devicePath = "devices/$deviceId"
+    val safeDeviceId = safeDocId(deviceId)
+    val devicePath = "devices/$safeDeviceId"
     return try {
       val uid = requireUserId()
-      val safeDeviceId = safeDocId(deviceId)
       val safeDeviceName = deviceName.trim().ifBlank { "Android Device" }.take(120)
       val deviceRef = db.collection("devices").document(safeDeviceId)
       val existingSnap = deviceRef.get().await()
@@ -86,6 +87,8 @@ class SmsBridgeRepository(
           )
         ).await()
       }
+
+      configStore?.markDeviceRegistered(uid, safeDeviceId)
 
       val refreshed = try {
         deviceRef.get().await().toObject(
@@ -169,8 +172,10 @@ class SmsBridgeRepository(
             "updatedAt" to FieldValue.serverTimestamp(),
           )
         ).await()
+        configStore?.markDeviceRegistered(uid, safeDeviceId)
         effectiveAdminUid = resolvedAdminUid
       } else {
+        configStore?.markDeviceRegistered(uid, safeDeviceId)
         val device = snap.toObject(
           DeviceRegistration::class.java,
           DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
@@ -202,15 +207,17 @@ class SmsBridgeRepository(
         for (msg in chunk) {
           val docId = safeMessageDocId(msg.localId)
           val docRef = messagesCol.document(docId)
+          val safeAddress = msg.address.trim().ifBlank { "Unknown" }.take(200)
+          val safeBody = msg.body.trim().ifBlank { "(empty)" }.take(4000)
           val payload = mapOf(
             "deviceId" to safeDeviceId,
             "ownerUid" to uid,
             "adminUid" to effectiveAdminUid,
             "deviceName" to safeDeviceName,
-            "address" to msg.address.take(200),
-            "body" to msg.body.take(4000),
+            "address" to safeAddress,
+            "body" to safeBody,
             "direction" to msg.direction.name,
-            "smsTimestampMs" to msg.timestampMs,
+            "smsTimestampMs" to msg.timestampMs.coerceAtLeast(0L),
             "createdAt" to FieldValue.serverTimestamp(),
           )
           batch.set(docRef, payload)
@@ -298,6 +305,87 @@ class SmsBridgeRepository(
             handleFirestoreError(exceptionToLog, OperationType.LIST, path)
           } else {
             Log.w(TAG, "Stream closed during auth change", error)
+          }
+          throw error
+        }
+    )
+  }
+
+  fun observeAdminDevices(adminUid: String): Flow<List<DeviceRegistration>> = flow {
+    val uid = requireUserId()
+    if (uid != adminUid) {
+      throw IllegalStateException("Admin session mismatch.")
+    }
+    val path = "devices"
+    emitAll(
+      db.collection("devices")
+        .whereEqualTo("adminUid", adminUid)
+        .snapshots()
+        .map { querySnapshot ->
+          querySnapshot
+            .toObjects(
+              DeviceRegistration::class.java,
+              DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            )
+            .sortedByDescending {
+              (it.lastSmsAt ?: it.updatedAt ?: it.createdAt)?.toDate()?.time ?: 0L
+            }
+        }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+          }
+          throw error
+        }
+    )
+  }
+
+  fun observeDeviceMessagesAsAdmin(
+    deviceId: String,
+    adminUid: String,
+  ): Flow<List<SyncedSms>> = flow {
+    val uid = requireUserId()
+    if (uid != adminUid) {
+      throw IllegalStateException("Admin session mismatch.")
+    }
+    val safeDeviceId = safeDocId(deviceId)
+    val path = "devices/$safeDeviceId/messages"
+    emitAll(
+      db.collection("devices").document(safeDeviceId).collection("messages")
+        .whereEqualTo("adminUid", adminUid)
+        .snapshots()
+        .map { querySnapshot ->
+          querySnapshot
+            .toObjects(
+              DeviceSmsMessageRecord::class.java,
+              DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            )
+            .map { record ->
+              SyncedSms(
+                id = record.id,
+                address = record.address,
+                body = record.body,
+                direction = SmsDirection.safeFrom(record.direction),
+                timestampMs = record.smsTimestampMs,
+              )
+            }
+            .sortedByDescending { it.timestampMs }
+        }
+        .catch { error ->
+          val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+          if (firestoreError == null && error is CancellationException) throw error
+          val exceptionToLog = firestoreError ?: (error as? Exception)
+          if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+          } else {
+            Log.w(TAG, "Admin messages stream closed during auth change", error)
           }
           throw error
         }

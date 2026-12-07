@@ -35,6 +35,8 @@ class SmsIncomingReceiver : BroadcastReceiver() {
     if (!hasReceive && !hasRead) return
 
     val configStore = DeviceConfigStore(appContext)
+    if (configStore.isAdminSessionActive() || configStore.isTransferPaused()) return
+
     val creds = configStore.getOrCreateCredentials()
     val deviceName = configStore.getDeviceName()
 

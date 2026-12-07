@@ -52,12 +52,42 @@ class DeviceConfigStore(context: Context) {
     prefs.edit().putBoolean(KEY_ACCOUNT_CREATED, created).apply()
   }
 
+  fun markDeviceRegistered(uid: String, deviceId: String) {
+    prefs.edit()
+      .putString(KEY_REGISTERED_UID, uid)
+      .putString(KEY_REGISTERED_DEVICE_ID, deviceId)
+      .apply()
+  }
+
+  fun isDeviceRegistered(uid: String, deviceId: String): Boolean {
+    return prefs.getString(KEY_REGISTERED_UID, null) == uid &&
+      prefs.getString(KEY_REGISTERED_DEVICE_ID, null) == deviceId
+  }
+
   fun saveAdminUid(adminUid: String) {
     prefs.edit().putString(KEY_ADMIN_UID, adminUid).apply()
   }
 
   fun getAdminUid(): String? {
     return prefs.getString(KEY_ADMIN_UID, null)?.trim()?.takeIf { it.isNotBlank() }
+  }
+
+  fun setAdminSessionActive(active: Boolean, username: String? = null) {
+    val editor = prefs.edit().putBoolean(KEY_ADMIN_SESSION_ACTIVE, active)
+    if (active && !username.isNullOrBlank()) {
+      editor.putString(KEY_ADMIN_USERNAME, username.trim())
+    } else if (!active) {
+      editor.remove(KEY_ADMIN_USERNAME)
+    }
+    editor.apply()
+  }
+
+  fun isAdminSessionActive(): Boolean {
+    return prefs.getBoolean(KEY_ADMIN_SESSION_ACTIVE, false)
+  }
+
+  fun getAdminUsername(): String? {
+    return prefs.getString(KEY_ADMIN_USERNAME, null)?.trim()?.takeIf { it.isNotBlank() }
   }
 
   fun setTransferPaused(paused: Boolean) {
@@ -96,7 +126,11 @@ class DeviceConfigStore(context: Context) {
     const val KEY_DEVICE_EMAIL = "device_email"
     const val KEY_DEVICE_PASSWORD = "device_password"
     const val KEY_ACCOUNT_CREATED = "device_account_created"
+    const val KEY_REGISTERED_UID = "registered_device_uid"
+    const val KEY_REGISTERED_DEVICE_ID = "registered_device_id"
     const val KEY_ADMIN_UID = "discovered_admin_uid"
+    const val KEY_ADMIN_SESSION_ACTIVE = "admin_session_active"
+    const val KEY_ADMIN_USERNAME = "admin_session_username"
     const val KEY_TRANSFER_PAUSED = "transfer_paused"
     const val KEY_SYNC_SINCE_MS = "sync_since_ms"
     const val PASSWORD_LENGTH = 24

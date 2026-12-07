@@ -40,6 +40,7 @@ import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.AP
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.AdminAuthManager
 import com.example.auth.DeviceAuthManager
 import com.example.data.DeviceConfigStore
 import com.example.data.SmsBridgeRepository
@@ -237,6 +238,7 @@ fun AppContent(
         SmsBridgeViewModel(
           repository = SmsBridgeRepository(db, auth),
           authManager = DeviceAuthManager(configStore, auth),
+          adminAuthManager = AdminAuthManager(db, configStore, auth),
           configStore = configStore,
         )
       }

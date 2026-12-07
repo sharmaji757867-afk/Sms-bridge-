@@ -1,5 +1,143 @@
 {
   "entities": {
+    "AdminConfig": {
+      "title": "AdminConfig",
+      "description": "Global admin pointer storing the active Admin Firebase Auth UID for automatic device discovery.",
+      "type": "object",
+      "properties": {
+        "adminUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the Admin account receiving synced SMS."
+        },
+        "adminUsername": {
+          "type": "string",
+          "description": "Display username or identifier of the active Admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin config was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest update."
+        }
+      },
+      "required": ["adminUid", "adminUsername", "createdAt", "updatedAt"]
+    },
+    "DeviceRegistration": {
+      "title": "DeviceRegistration",
+      "description": "Passwordless sender device registered automatically under the discovered adminUid.",
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "description": "Stable per-install device ID matching document ID."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the silent device session."
+        },
+        "adminUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the Admin allowed to view and pause/resume this device."
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "Human-readable manufacturer and model name."
+        },
+        "transferActive": {
+          "type": "boolean",
+          "description": "Whether live incoming SMS forwarding is enabled."
+        },
+        "smsCount": {
+          "type": "integer",
+          "description": "Total number of synced SMS messages from this device."
+        },
+        "lastSmsAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp of the most recent synced SMS."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial registration."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest device update."
+        }
+      },
+      "required": [
+        "deviceId",
+        "ownerUid",
+        "adminUid",
+        "deviceName",
+        "transferActive",
+        "smsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DeviceSmsMessageRecord": {
+      "title": "DeviceSmsMessageRecord",
+      "description": "Incoming or sent SMS message synced from a registered sender device to its Admin.",
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "description": "Parent sender device ID."
+        },
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the sender device."
+        },
+        "adminUid": {
+          "type": "string",
+          "description": "Denormalized Firebase Auth UID of the target Admin."
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "Sender phone manufacturer and model label."
+        },
+        "address": {
+          "type": "string",
+          "description": "SMS sender or recipient phone number/label."
+        },
+        "body": {
+          "type": "string",
+          "description": "SMS text content."
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["INBOX", "SENT"],
+          "description": "SMS direction on sender phone."
+        },
+        "smsTimestampMs": {
+          "type": "integer",
+          "description": "Original SMS epoch timestamp in milliseconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when message record was uploaded."
+        }
+      },
+      "required": [
+        "deviceId",
+        "ownerUid",
+        "adminUid",
+        "deviceName",
+        "address",
+        "body",
+        "direction",
+        "smsTimestampMs",
+        "createdAt"
+      ]
+    },
     "UserProfile": {
       "title": "UserProfile",
       "description": "Private user account profile storing username and email for an authenticated user.",
@@ -66,43 +204,17 @@
     },
     "TransferChannel": {
       "title": "TransferChannel",
-      "description": "An encrypted SMS transfer channel identified by a cryptographic hash of username and password.",
+      "description": "Legacy encrypted SMS transfer channel metadata.",
       "type": "object",
       "properties": {
-        "ownerUid": {
-          "type": "string",
-          "description": "Firebase Auth UID of the device sending SMS."
-        },
-        "username": {
-          "type": "string",
-          "description": "Normalized channel username (3-30 chars)."
-        },
-        "salt": {
-          "type": "string",
-          "description": "Base64-encoded random 16-byte salt used for AES-256-GCM key derivation."
-        },
-        "memberUids": {
-          "type": "array",
-          "description": "Bounded list of authorized Firebase Auth UIDs (1-10) that may read synced messages."
-        },
-        "transferActive": {
-          "type": "boolean",
-          "description": "Whether the sender device is actively forwarding SMS."
-        },
-        "messageCount": {
-          "type": "integer",
-          "description": "Number of synced messages in the channel."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of channel creation (FieldValue.serverTimestamp())."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of latest update (FieldValue.serverTimestamp())."
-        }
+        "ownerUid": { "type": "string" },
+        "username": { "type": "string" },
+        "salt": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "transferActive": { "type": "boolean" },
+        "messageCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "ownerUid",
@@ -117,48 +229,18 @@
     },
     "SmsMessageRecord": {
       "title": "SmsMessageRecord",
-      "description": "An encrypted SMS message synced from the sender phone into the channel.",
+      "description": "Legacy encrypted SMS message record.",
       "type": "object",
       "properties": {
-        "channelId": {
-          "type": "string",
-          "description": "Parent channel document ID."
-        },
-        "ownerUid": {
-          "type": "string",
-          "description": "Firebase Auth UID of the sender device."
-        },
-        "memberUids": {
-          "type": "array",
-          "description": "Denormalized list of authorized Firebase Auth UIDs (1-10)."
-        },
-        "encryptedAddress": {
-          "type": "string",
-          "description": "AES-GCM encrypted sender/recipient phone number or contact label."
-        },
-        "encryptedBody": {
-          "type": "string",
-          "description": "AES-GCM encrypted SMS body text."
-        },
-        "direction": {
-          "type": "string",
-          "enum": ["INBOX", "SENT"],
-          "description": "Message direction on source device."
-        },
-        "smsTimestampMs": {
-          "type": "integer",
-          "description": "Original SMS timestamp in epoch milliseconds."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when message record was created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when message record was updated."
-        }
+        "channelId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "encryptedAddress": { "type": "string" },
+        "encryptedBody": { "type": "string" },
+        "direction": { "type": "string", "enum": ["INBOX", "SENT"] },
+        "smsTimestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "channelId",
@@ -174,6 +256,18 @@
     }
   },
   "firestore": {
+    "/app_config/{docId}": {
+      "schema": { "$ref": "#/entities/AdminConfig" },
+      "description": "Global Admin discovery document (app_config/admin)."
+    },
+    "/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceRegistration" },
+      "description": "Registered sender device metadata shared between device owner and assigned admin."
+    },
+    "/devices/{deviceId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DeviceSmsMessageRecord" },
+      "description": "SMS messages synced from a sender device for its owner and assigned admin."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Owner-only user profile storing username and email."
@@ -184,11 +278,11 @@
     },
     "/channels/{channelId}": {
       "schema": { "$ref": "#/entities/TransferChannel" },
-      "description": "Channel metadata and authorized device membership."
+      "description": "Legacy channel metadata and authorized device membership."
     },
     "/channels/{channelId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/SmsMessageRecord" },
-      "description": "Encrypted SMS messages belonging to a transfer channel."
+      "description": "Legacy encrypted SMS messages belonging to a transfer channel."
     }
   }
 }
